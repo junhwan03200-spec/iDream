@@ -10,7 +10,7 @@
 <p align="center">
   <a href="#vision-and-goal">Vision &amp; Goal</a>
   ·
-  <a href="#installation--download">Download / Source</a>
+  <a href="#installation--V.0.0.4 Download">v0.0.4 Downloads / Source</a>
   ·
   <a href="https://discord.gg/44CpTU2GE5">Discord</a>
   ·
