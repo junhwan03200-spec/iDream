@@ -17,8 +17,24 @@ static const uint8_t kTouchReportDescriptor[] = {
     0x09, 0x54, 0x15, 0x00, 0x25, 0x05, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, 0xC0
 };
 
+// 외장 터치 플래그 자동 점검 및 활성화 (미설정 시 자동 기록)
+static void ensure_touch_feature_flag(void) {
+    NSString *plistPath = @"/Library/Preferences/FeatureFlags/Domain/backboardd.plist";
+    NSDictionary *existing = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+    if ([existing[@"SupportExternalTouchscreen"][@"Enabled"] boolValue]) {
+        return; // 이미 활성화되어 있으면 패스
+    }
+
+    system("mkdir -p /Library/Preferences/FeatureFlags/Domain && "
+           "defaults write /Library/Preferences/FeatureFlags/Domain/backboardd.plist SupportExternalTouchscreen -dict Enabled -bool true && "
+           "chmod 644 /Library/Preferences/FeatureFlags/Domain/backboardd.plist");
+    NSLog(@"[TouchBridge] SupportExternalTouchscreen 플래그 자동 등록 완료 (1회 재부팅 후 적용됨)");
+}
+
 static void *touch_udp_thread(void *arg) {
     @autoreleasepool {
+        ensure_touch_feature_flag();
+
         CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(CGMainDisplayID());
         NSString *uuidStr = @"";
         if (uuid) {
@@ -38,10 +54,10 @@ static void *touch_udp_thread(void *arg) {
 
         IOHIDUserDeviceRef device = IOHIDUserDeviceCreateWithProperties(kCFAllocatorDefault, (__bridge CFDictionaryRef)props, 0);
         if (!device) {
-            NSLog(@"[TouchBridge] IOHIDUserDevice fail (SIP 해제 및 Entitlement 확인 필요)");
+            NSLog(@"[TouchBridge] IOHIDUserDevice 생성 실패 (SIP 해제 필요)");
             return NULL;
         }
-        NSLog(@"[TouchBridge] Native-Touch finish (displayUUID: %@)", uuidStr);
+        NSLog(@"[TouchBridge] 네이티브 멀티터치 활성화 완료 (displayUUID: %@)", uuidStr);
 
         int sock = socket(AF_INET, SOCK_DGRAM, 0);
         if (sock < 0) return NULL;
