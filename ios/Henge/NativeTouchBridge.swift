@@ -8,14 +8,6 @@ final class NativeTouchController: NSObject {
     private var activeConnection: NWConnection?
     private var activeIDs: [ObjectIdentifier: UInt8] = [:]
     private var nextID: UInt8 = 0
-    
-    var isNativeTouchEnabled: Bool = false {
-        didSet {
-            DispatchQueue.main.async {
-                TouchFloatingHUD.shared.updateState(isNative: self.isNativeTouchEnabled)
-            }
-        }
-    }
 
     override init() {
         super.init()
@@ -24,7 +16,6 @@ final class NativeTouchController: NSObject {
 
     private func startUDPServer() {
         listener?.cancel()
-        // iDream SLIRP 게스트(10.0.2.4)에서 들어오는 UDP 19876 수신
         guard let listener = try? NWListener(using: .udp, on: 19876) else { return }
         self.listener = listener
         listener.newConnectionHandler = { [weak self] conn in
@@ -42,9 +33,8 @@ final class NativeTouchController: NSObject {
         }
     }
 
-    /// iDream의 디스플레이 뷰(MTKView)에서 호출
     func handleTouches(_ touches: Set<UITouch>, in view: UIView, contentRect: CGRect? = nil) {
-        guard isNativeTouchEnabled, let conn = activeConnection else { return }
+        guard let conn = activeConnection else { return }
         let targetRect = contentRect ?? view.bounds
         guard targetRect.width > 0, targetRect.height > 0 else { return }
 
@@ -113,56 +103,4 @@ final class NativeTouchController: NSObject {
         return 0
     }
 }
-
-// iDream 상단 툴바와 겹치지 않도록 드래그 이동 가능한 플로팅 토글 버튼
-final class TouchFloatingHUD: UIButton {
-    static let shared = TouchFloatingHUD()
-    weak var targetDisplayView: UIView?
-
-    private init() {
-        super.init(frame: CGRect(x: 20, y: 60, width: 118, height: 32))
-        layer.cornerRadius = 16
-        layer.borderWidth = 1
-        layer.borderColor = UIColor.white.withAlphaComponent(0.3).cgColor
-        titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
-        updateState(isNative: false)
-
-        addTarget(self, action: #selector(toggleMode), for: .touchUpInside)
-        let drag = UIPanGestureRecognizer(target: self, action: #selector(handleDrag(_:)))
-        addGestureRecognizer(drag)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    func install(on displayView: UIView) {
-        self.targetDisplayView = displayView
-        displayView.isMultipleTouchEnabled = true
-        if superview == nil, let window = displayView.window ?? UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) {
-            window.addSubview(self)
-        }
-    }
-
-    func updateState(isNative: Bool) {
-        if isNative {
-            setTitle("👆 Native Touch", for: .normal)
-            backgroundColor = UIColor.systemBlue.withAlphaComponent(0.8)
-        } else {
-            setTitle("🖱 Trackpad", for: .normal)
-            backgroundColor = UIColor.black.withAlphaComponent(0.55)
-        }
-        // iDream 디스플레이 뷰의 기존 트랙패드 제스처 인식기 자동 활성/비활성 전환
-        targetDisplayView?.gestureRecognizers?.forEach { $0.isEnabled = !isNative }
-    }
-
-    @objc private func toggleMode() {
-        NativeTouchController.shared.isNativeTouchEnabled.toggle()
-    }
-
-    @objc private func handleDrag(_ gesture: UIPanGestureRecognizer) {
-        guard let parent = superview else { return }
-        let translation = gesture.translation(in: parent)
-        center = CGPoint(x: center.x + translation.x, y: center.y + translation.y)
-        gesture.setTranslation(.zero, in: parent)
-    }
-}
+ 
