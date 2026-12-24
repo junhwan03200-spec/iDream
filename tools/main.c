@@ -1,4 +1,5 @@
-#include "TouchBridge.h" // 상단 #include 아래 추가
+#include "TouchBridge.h"
 
-// main() 함수 내부 시작 부분에 추가:
+// Inside main() before the agent run loop:
 start_native_touch_bridge();
+
