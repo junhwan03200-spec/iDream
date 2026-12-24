@@ -4,3 +4,4 @@
 void start_native_touch_bridge(void);
 
 #endif
+
