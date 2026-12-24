@@ -12,25 +12,30 @@ import Network
 final class NativeTouchController: NSObject {
     static let shared = NativeTouchController()
 
+    private let prefKey = "iDream_NativeTouchEnabled"
     private var listener: NWListener?
     private var activeConnection: NWConnection? {
         didSet {
-            let isConnected = (activeConnection != nil)
-            if isConnected {
-                // Switch to Native Touch automatically when guest agent connects
-                isNativeTouchEnabled = true
-            } else {
-                // Fall back to Trackpad mode before connection (Setup Assistant) or on reboot
-                isNativeTouchEnabled = false
+            DispatchQueue.main.async {
+                self.syncOverlayInteraction()
             }
         }
     }
 
-    var isNativeTouchEnabled: Bool = false {
-        didSet {
+    // Persist user toggle state across app restarts and VM reboots
+    var isNativeTouchEnabled: Bool {
+        get {
+            // Default to true on first launch if never set, or read saved preference
+            if UserDefaults.standard.object(forKey: prefKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: prefKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: prefKey)
             DispatchQueue.main.async {
-                self.overlayView?.isUserInteractionEnabled = self.isNativeTouchEnabled
-                TouchFloatingHUD.shared.updateState(isNative: self.isNativeTouchEnabled)
+                self.syncOverlayInteraction()
+                TouchFloatingHUD.shared.updateState(isNative: newValue)
             }
         }
     }
@@ -42,6 +47,12 @@ final class NativeTouchController: NSObject {
     override init() {
         super.init()
         startUDPServer()
+    }
+
+    private func syncOverlayInteraction() {
+        // Intercept touches only when BOTH user switch is ON and guest agent is actively connected
+        let shouldIntercept = isNativeTouchEnabled && (activeConnection != nil)
+        overlayView?.isUserInteractionEnabled = shouldIntercept
     }
 
     func installOverlay() {
@@ -59,11 +70,12 @@ final class NativeTouchController: NSObject {
         let overlay = TouchPassthroughOverlay(frame: window.bounds)
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         overlay.isMultipleTouchEnabled = true
-        overlay.isUserInteractionEnabled = isNativeTouchEnabled
         window.addSubview(overlay)
         self.overlayView = overlay
+        syncOverlayInteraction()
 
         TouchFloatingHUD.shared.install(in: window)
+        TouchFloatingHUD.shared.updateState(isNative: isNativeTouchEnabled)
     }
 
     private func startUDPServer() {
@@ -198,7 +210,7 @@ final class TouchFloatingHUD: UIButton {
         layer.borderWidth = 1
         layer.borderColor = UIColor.white.withAlphaComponent(0.3).cgColor
         titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
-        updateState(isNative: false)
+        updateState(isNative: NativeTouchController.shared.isNativeTouchEnabled)
 
         addTarget(self, action: #selector(toggleMode), for: .touchUpInside)
         let drag = UIPanGestureRecognizer(target: self, action: #selector(handleDrag(_:)))
