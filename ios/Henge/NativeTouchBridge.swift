@@ -1,7 +1,6 @@
 import UIKit
 import Network
 
-// 앱 시작 시 자동으로 터치 감지 오버레이와 UDP 서버를 띄우는 로더
 @objc final class NativeTouchAutoLoader: NSObject {
     @objc static func loadBridge() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -14,7 +13,28 @@ final class NativeTouchController: NSObject {
     static let shared = NativeTouchController()
 
     private var listener: NWListener?
-    private var activeConnection: NWConnection?
+    private var activeConnection: NWConnection? {
+        didSet {
+            let isConnected = (activeConnection != nil)
+            if isConnected {
+                // Switch to Native Touch automatically when guest agent connects
+                isNativeTouchEnabled = true
+            } else {
+                // Fall back to Trackpad mode before connection (Setup Assistant) or on reboot
+                isNativeTouchEnabled = false
+            }
+        }
+    }
+
+    var isNativeTouchEnabled: Bool = false {
+        didSet {
+            DispatchQueue.main.async {
+                self.overlayView?.isUserInteractionEnabled = self.isNativeTouchEnabled
+                TouchFloatingHUD.shared.updateState(isNative: self.isNativeTouchEnabled)
+            }
+        }
+    }
+
     private var activeIDs: [ObjectIdentifier: UInt8] = [:]
     private var nextID: UInt8 = 0
     private var overlayView: TouchPassthroughOverlay?
@@ -39,8 +59,11 @@ final class NativeTouchController: NSObject {
         let overlay = TouchPassthroughOverlay(frame: window.bounds)
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         overlay.isMultipleTouchEnabled = true
+        overlay.isUserInteractionEnabled = isNativeTouchEnabled
         window.addSubview(overlay)
         self.overlayView = overlay
+
+        TouchFloatingHUD.shared.install(in: window)
     }
 
     private func startUDPServer() {
@@ -58,12 +81,18 @@ final class NativeTouchController: NSObject {
 
     private func drainIncoming(on conn: NWConnection) {
         conn.receiveMessage { [weak self] _, _, _, error in
-            if error == nil { self?.drainIncoming(on: conn) }
+            if error == nil {
+                self?.drainIncoming(on: conn)
+            } else {
+                if self?.activeConnection === conn {
+                    self?.activeConnection = nil
+                }
+            }
         }
     }
 
     func handleTouches(_ touches: Set<UITouch>, in view: UIView) {
-        guard let conn = activeConnection else { return }
+        guard isNativeTouchEnabled, let conn = activeConnection else { return }
         let targetRect = view.bounds
         guard targetRect.width > 0, targetRect.height > 0 else { return }
 
@@ -133,12 +162,11 @@ final class NativeTouchController: NSObject {
     }
 }
 
-// 터치를 가로채 패킷을 쏘면서, 게스트 연결 전에는 기존 UI 터치도 통과시키는 투명 오버레이 뷰
 private final class TouchPassthroughOverlay: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
-        isUserInteractionEnabled = true
+        isUserInteractionEnabled = false
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -157,5 +185,54 @@ private final class TouchPassthroughOverlay: UIView {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         if let all = event?.allTouches { NativeTouchController.shared.handleTouches(all, in: self) }
+    }
+}
+
+// Draggable floating HUD button to toggle between Trackpad and Native Touch
+final class TouchFloatingHUD: UIButton {
+    static let shared = TouchFloatingHUD()
+
+    private init() {
+        super.init(frame: CGRect(x: 20, y: 60, width: 118, height: 32))
+        layer.cornerRadius = 16
+        layer.borderWidth = 1
+        layer.borderColor = UIColor.white.withAlphaComponent(0.3).cgColor
+        titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
+        updateState(isNative: false)
+
+        addTarget(self, action: #selector(toggleMode), for: .touchUpInside)
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(handleDrag(_:)))
+        addGestureRecognizer(drag)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func install(in window: UIWindow) {
+        if superview == nil {
+            window.addSubview(self)
+        }
+        window.bringSubviewToFront(self)
+    }
+
+    func updateState(isNative: Bool) {
+        if isNative {
+            setTitle("👆 Native Touch", for: .normal)
+            backgroundColor = UIColor.systemBlue.withAlphaComponent(0.8)
+        } else {
+            setTitle("🖱️ Trackpad", for: .normal)
+            backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        }
+        superview?.bringSubviewToFront(self)
+    }
+
+    @objc private func toggleMode() {
+        NativeTouchController.shared.isNativeTouchEnabled.toggle()
+    }
+
+    @objc private func handleDrag(_ gesture: UIPanGestureRecognizer) {
+        guard let parent = superview else { return }
+        let translation = gesture.translation(in: parent)
+        center = CGPoint(x: center.x + translation.x, y: center.y + translation.y)
+        gesture.setTranslation(.zero, in: parent)
     }
 }
